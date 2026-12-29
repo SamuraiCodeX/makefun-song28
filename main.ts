@@ -1,44 +1,80 @@
-// Revisi song28 — lagu yang paling lama muter di kepala
-// Satu baris pengakuan, disusun dari potongan adegan supaya gampang dicek.
-import * as fs from "node:fs";
-import * as path from "node:path";
+// Birthday-Eve Landslide
+// A tiny deterministic emitter: assemble, audit, then persist one line.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-type Batasan = { minimal: number; maksimal: number };
-const BATAS: Batasan = { minimal: 1, maksimal: 200 };
-
-const potonganAdegan: string[] = [
-  "Fleetwood Mac's ",
-  '"Landslide": ',
-  "every birthday-eve drive home ",
-  "I replay Stevie Nicks cracking on ",
-  '"children get older" ',
-  "three times, pretending it's the road ",
-  "making my eyes water.",
-];
-
-function rakitBaris(bagian: readonly string[]): string {
-  let hasil = "";
-  for (const sepotong of bagian) hasil += sepotong;
-  return hasil;
+interface GateRule {
+  readonly floor: number;
+  readonly ceiling: number;
 }
 
-function periksaBaris(teks: string, batas: Batasan): void {
-  const adaBarisBaru = [...teks].some((huruf) => huruf === "\n" || huruf === "\r");
-  if (adaBarisBaru) throw new Error("satu baris saja, tanpa line break");
-  if (teks.length < batas.minimal || teks.length > batas.maksimal) {
-    throw new Error(`panjang ${teks.length} di luar ${batas.minimal}-${batas.maksimal}`);
+interface AuditReport {
+  readonly candidate: string;
+  readonly characterCount: number;
+  readonly problems: readonly string[];
+}
+
+const SONG_GATE: GateRule = { floor: 1, ceiling: 200 };
+const OUTPUT_FILENAME = "entry.txt";
+const FALLBACK_DIRECTORY = "/output";
+
+// The confession is stored as a frozen sequence of narrative beats.
+// Joining the beats in declaration order must reproduce the entry verbatim.
+const NARRATIVE_BEATS: readonly string[] = Object.freeze([
+  "Fleetwood Mac's \"Landslide\": every birthday-eve drive home ",
+  "I replay Stevie Nicks cracking on \"children get older\" three times, ",
+  "pretending it's the road making my eyes water.",
+]);
+
+function assembleBeats(beats: readonly string[]): string {
+  return beats.reduce((accumulated, beat) => accumulated + beat, "");
+}
+
+function auditCandidate(candidate: string, gate: GateRule): AuditReport {
+  const problems: string[] = [];
+  const characterCount = candidate.length;
+
+  if (characterCount < gate.floor) {
+    problems.push(`below minimum ${gate.floor}`);
   }
+  if (characterCount > gate.ceiling) {
+    problems.push(`above maximum ${gate.ceiling}`);
+  }
+  if (candidate.includes("\n") || candidate.includes("\r")) {
+    problems.push("contains a line break");
+  }
+  if (candidate.trim() !== candidate) {
+    problems.push("has leading or trailing whitespace");
+  }
+
+  return { candidate, characterCount, problems };
 }
 
-function simpan(teks: string): string {
-  const folderTujuan = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-  fs.mkdirSync(folderTujuan, { recursive: true });
-  const berkasTujuan = path.join(folderTujuan, "entry.txt");
-  fs.writeFileSync(berkasTujuan, teks, { encoding: "utf8" });
-  return berkasTujuan;
+function resolveOutputDirectory(environment: NodeJS.ProcessEnv): string {
+  const configured = environment.MAKEFUN_OUTPUT_DIR;
+  return configured !== undefined && configured.length > 0
+    ? configured
+    : FALLBACK_DIRECTORY;
 }
 
-const pengakuan = rakitBaris(potonganAdegan);
-periksaBaris(pengakuan, BATAS);
-simpan(pengakuan);
-console.log(`[${pengakuan.length} karakter] ${pengakuan}`);
+function persistReport(report: AuditReport): string {
+  if (report.problems.length > 0) {
+    throw new Error(`entry rejected: ${report.problems.join("; ")}`);
+  }
+
+  const directory = resolveOutputDirectory(process.env);
+  mkdirSync(directory, { recursive: true });
+
+  const destination = join(directory, OUTPUT_FILENAME);
+  writeFileSync(destination, report.candidate, { encoding: "utf8" });
+  return destination;
+}
+
+function main(): void {
+  const assembled = assembleBeats(NARRATIVE_BEATS);
+  const report = auditCandidate(assembled, SONG_GATE);
+  persistReport(report);
+  console.log(`${report.candidate} (${report.characterCount} characters)`);
+}
+
+main();
